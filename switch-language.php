@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Switch Language
  * Description: Automatically switches the WordPress site language based on the user's browser language setting
- * Version: 1.3.10
+ * Version: 1.3.11
  * Update URI: https://github.com/stronganchor/switch-language
  * Author: Strong Anchor Tech
  * Author URI: https://stronganchortech.com
@@ -378,7 +378,7 @@ register_activation_hook(__FILE__, 'sl_create_text_translation_tables');
 
 // Register DeepL API settings
 function sl_deepl_api_register_settings() {
-    register_setting('sl_deepl_api_settings_group', 'sl_deepl_api_key');
+    register_setting('sl_deepl_api_settings_group', 'sl_deepl_api_key', 'sanitize_text_field');
     add_settings_section('sl_deepl_api_settings_section', 'DeepL API Configuration', null, 'sl-deepl-api-settings');
     add_settings_field('sl_deepl_api_key', 'DeepL API Key', 'sl_deepl_api_key_callback', 'sl-deepl-api-settings', 'sl_deepl_api_settings_section');
 }
@@ -386,7 +386,7 @@ add_action('admin_init', 'sl_deepl_api_register_settings');
 
 function sl_deepl_api_key_callback() {
     $deepl_api_key = get_option('sl_deepl_api_key', '');
-    echo '<input type="text" name="sl_deepl_api_key" value="' . esc_attr($deepl_api_key) . '" size="40">';
+    echo '<input type="password" name="sl_deepl_api_key" value="' . esc_attr($deepl_api_key) . '" size="40" autocomplete="off">';
 }
 
 function sl_render_deepl_api_test_result($test_result) {
