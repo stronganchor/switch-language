@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Switch Language
  * Description: Automatically switches the WordPress site language based on the user's browser language setting
- * Version: 1.3.11
+ * Version: 1.3.12
  * Update URI: https://github.com/stronganchor/switch-language
  * Author: Strong Anchor Tech
  * Author URI: https://stronganchortech.com
@@ -2284,6 +2284,11 @@ function sl_extract_text_from_rendered_url($table_name, $url, $source_locale = '
     return true;
 }
 
+/** Bulk extraction is limited to public content even when the initiating admin has a post password. */
+function sl_is_public_extraction_post($post) {
+    return $post instanceof WP_Post && $post->post_status === 'publish' && $post->post_password === '';
+}
+
 // Function to extract text from all published pages, posts, WooCommerce products, and navigation menus
 function sl_extract_text_from_all_pages() {
     global $wpdb;
@@ -2296,9 +2301,13 @@ function sl_extract_text_from_all_pages() {
     sl_extract_text_from_navigation_blocks($table_name);
 
     // Capture rendered text from homepage and posts index where grids/cards often live.
-    $seed_urls = [home_url('/')];
+    $seed_urls = [];
+    $front_page_id = (int) get_option('page_on_front');
+    if (get_option('show_on_front') !== 'page' || $front_page_id === 0 || sl_is_public_extraction_post(get_post($front_page_id))) {
+        $seed_urls[] = home_url('/');
+    }
     $posts_page_id = (int) get_option('page_for_posts');
-    if ($posts_page_id > 0) {
+    if ($posts_page_id > 0 && sl_is_public_extraction_post(get_post($posts_page_id))) {
         $posts_page_url = get_permalink($posts_page_id);
         if (!empty($posts_page_url)) {
             $seed_urls[] = $posts_page_url;
@@ -2318,11 +2327,15 @@ function sl_extract_text_from_all_pages() {
     $args = [
         'post_type' => ['page', 'post', 'product'],
         'post_status' => 'publish',
+        'has_password' => false,
         'posts_per_page' => -1
     ];
     $pages = get_posts($args);
 
     foreach ($pages as $page) {
+        if (!sl_is_public_extraction_post($page)) {
+            continue;
+        }
         sl_insert_extracted_text_if_missing($table_name, $page->post_title ?? '', $source_locale);
         sl_extract_excerpt_texts_from_post($table_name, $page);
 
@@ -2377,6 +2390,7 @@ function sl_extract_text_from_navigation_blocks($table_name) {
     $nav_posts = get_posts([
         'post_type' => 'wp_navigation',
         'post_status' => 'publish',
+        'has_password' => false,
         'posts_per_page' => -1,
     ]);
 
@@ -2385,6 +2399,9 @@ function sl_extract_text_from_navigation_blocks($table_name) {
     }
 
     foreach ($nav_posts as $nav_post) {
+        if (!sl_is_public_extraction_post($nav_post)) {
+            continue;
+        }
         $blocks = parse_blocks($nav_post->post_content);
         $labels = [];
         sl_collect_navigation_block_labels($blocks, $labels);
