@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Switch Language
  * Description: Automatically switches the WordPress site language based on the user's browser language setting
- * Version: 1.3.12
+ * Version: 1.3.13
  * Update URI: https://github.com/stronganchor/switch-language
  * Author: Strong Anchor Tech
  * Author URI: https://stronganchortech.com
@@ -1411,6 +1411,10 @@ function sl_display_extracted_texts() {
             update_option('sl_last_target_lang', $target_lang);
             $translation_report = [];
             $translated_count = sl_translate_and_display_texts($source_lang, $target_lang, $results, $translation_report);
+            if (!empty($translation_report['held_for_review'])) {
+                echo '<div class="notice notice-warning"><p>Excluded ' . (int) $translation_report['held_for_review'] .
+                    ' older texts from bulk translation pending source review. Saved translations are unchanged.</p></div>';
+            }
             $target_label = $available_languages[$target_lang] ?? $target_lang;
             if ($translated_count > 0) {
                 echo '<div class="updated"><p>Added ' . esc_html($translated_count) . ' new translations for ' . esc_html($target_label) . '.</p></div>';
@@ -1873,14 +1877,34 @@ function sl_clear_extracted_texts() {
     echo '<div class="updated"><p>The database has been cleared.</p></div>';
 }
 
+// A one-time review can restrict legacy rows without editing either translation table.
+// New extractions and sites with no review retain their normal workflow.
+function sl_bulk_source_allowed($row, $review) {
+    if ($review === null) {
+        return true;
+    }
+    if (!is_array($review) || !isset($review['through'], $review['verified']) ||
+        !is_int($review['through']) || $review['through'] < 1 || !is_array($review['verified'])) {
+        return false;
+    }
+    $id = (int) $row->id;
+    if ($id > $review['through']) {
+        return true;
+    }
+    return $id > 0 && isset($review['verified'][$id]) &&
+        $review['verified'][$id] === hash('sha256', (string) $row->original_text);
+}
+
 // Function to translate extracted texts using DeepL and display in admin page
 function sl_translate_and_display_texts($source_lang, $target_lang, $results, &$report = null) {
     global $wpdb;
     $translation_table_name = $wpdb->prefix . 'extracted_text_translations';
     $translated_count = 0;
+    $review = get_option('sl_bulk_source_review_v1', null);
     $report_data = [
         'total_rows' => count((array) $results),
         'already_translated' => 0,
+        'held_for_review' => 0,
         'shortcode_only' => 0,
         'attempted' => 0,
         'deepl_failures' => 0,
@@ -1891,6 +1915,10 @@ function sl_translate_and_display_texts($source_lang, $target_lang, $results, &$
     ];
 
     foreach ($results as $row) {
+        if (!sl_bulk_source_allowed($row, $review)) {
+            $report_data['held_for_review']++;
+            continue;
+        }
         // Check if this text already has a translation in the target language
         $existing_translation = $wpdb->get_var($wpdb->prepare(
             "SELECT translated_text FROM $translation_table_name WHERE extracted_text_id = %d AND target_language = %s",
@@ -1988,6 +2016,9 @@ function sl_build_translation_report_message($report) {
     $deepl_failures = (int) ($report['deepl_failures'] ?? 0);
     $db_insert_failures = (int) ($report['db_insert_failures'] ?? 0);
 
+    if ($attempted === 0 && !empty($report['held_for_review'])) {
+        return 'No eligible new texts to translate.';
+    }
     if ($attempted === 0 && $already_translated > 0) {
         return 'No new translations were added because all extracted texts already have translations for this target language.';
     }
